@@ -26,43 +26,7 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Localizar proyecto
-        id: project
-        shell: bash
-        run: |
-          buscar() {
-            find . -maxdepth 7 \
-              \( -name node_modules -o -name .git -o -name www -o -name android \) -prune \
-              -o -type f -name index.html -print | sort |
-            while IFS= read -r f; do
-              d="$(dirname "$f")"
-              if [ -f "$d/js/main.js" ]; then echo "$d"; fi
-            done
-          }
-
-          DIR="$(buscar | sed -n 1p)"
-
-          # Si subiste el .zip sin descomprimir, se descomprime aquí (el de versión más alta)
-          if [ -z "$DIR" ]; then
-            ZIP="$(find . -maxdepth 4 -type f -iname '*.zip' | sort -V | tail -n 1)"
-            if [ -n "$ZIP" ]; then
-              echo "Descomprimiendo: $ZIP"
-              unzip -q -o "$ZIP" -d _proyecto
-              DIR="$(buscar | sed -n 1p)"
-            fi
-          fi
-
-          if [ -z "$DIR" ]; then
-            echo "::error::No se encontró index.html junto a js/main.js (ni un .zip que los contenga)."
-            find . -path ./.git -prune -o -type f -print | sed -n 1,200p
-            exit 1
-          fi
-
-          echo "Proyecto localizado: $DIR"
-          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
-
       - name: Instalar dependencias
-        working-directory: ${{ steps.project.outputs.dir }}
         run: |
           [ -f package.json ] || echo '{"name":"mundo","version":"1.0.0","private":true}' > package.json
 
@@ -74,21 +38,30 @@ jobs:
             @capacitor/android@7
 
       - name: Preparar archivos web
-        working-directory: ${{ steps.project.outputs.dir }}
         run: |
           rm -rf www
-          mkdir -p www/vendor
-          cp index.html www/
-          for D in css js data; do
-            if [ -d "$D" ]; then cp -a "$D" www/; fi
+          mkdir -p www/css www/js www/data www/vendor
+
+          # Los archivos están sueltos en la raíz: aquí se colocan donde los pide index.html
+          copiar() {
+            if [ ! -f "$1" ]; then
+              echo "::error::Falta el archivo $1 en el repositorio"
+              exit 1
+            fi
+            cp "$1" "$2"
+          }
+          copiar index.html www/
+          copiar styles.css www/css/
+          for F in main.js ui-menu.js; do copiar "$F" www/js/; done
+          for F in world-map.js atlas-assets.js war-data.js extras.js historia.js historia-ciudades.js; do
+            copiar "$F" www/data/
           done
+
           cp node_modules/three/build/three.min.js www/vendor/
           cp node_modules/pako/dist/pako.min.js www/vendor/
-          test -s www/js/main.js
           find www -type f | sort
 
       - name: Configurar Capacitor
-        working-directory: ${{ steps.project.outputs.dir }}
         run: |
           if ! ls capacitor.config.* >/dev/null 2>&1; then
             echo '{"appId":"com.nexusnk.mundo","appName":"Mundo","webDir":"www"}' > capacitor.config.json
@@ -99,7 +72,7 @@ jobs:
           npx cap sync android
 
       - name: Compilar APK
-        working-directory: ${{ steps.project.outputs.dir }}/android
+        working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
@@ -108,6 +81,6 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: Mundo-APK
-          path: ${{ steps.project.outputs.dir }}/android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
